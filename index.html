@@ -661,7 +661,7 @@
             });
         }
 
-        // --- KALENDER & FORMATTER ---
+        // --- KALENDER, PARSER & PENGURUTAN TANGGAL ---
         const calBackdrop = document.getElementById('calendarBackdrop');
         const flatpickrConfig = {
             locale: "id",
@@ -689,7 +689,7 @@
                 editNewDateStr = dateStr || "";
                 if (currentEditItem && dateStr) {
                     if (currentEditItem.kategori === 'KAS MOBIL') {
-                        const d = new Date(dateStr);
+                        const d = parseMasehiDate(dateStr);
                         document.getElementById('editDateInfo').textContent = `Tanggal Baru: ${d.getMonth()+1}/${d.getDate()}/${d.getFullYear()}`;
                     } else {
                         const h = convertToHijri(dateStr);
@@ -712,13 +712,51 @@
 
         function toProperCase(str) { return String(str || '').toLowerCase().replace(/\b\w/g, s => s.toUpperCase()); }
         
-        function convertToHijri(dateStr) {
+        function parseMasehiDate(dateStr) {
+            const str = String(dateStr || '').trim();
+            if (!str) return null;
+            const slashParts = str.split('/');
+            if (slashParts.length === 3) {
+                const m = parseInt(slashParts[0], 10);
+                const d = parseInt(slashParts[1], 10);
+                const y = parseInt(slashParts[2], 10);
+                if (y > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                    return new Date(y, m - 1, d);
+                }
+            }
+            const isoParts = str.split('-');
+            if (isoParts.length === 3) {
+                const y = parseInt(isoParts[0], 10);
+                const m = parseInt(isoParts[1], 10);
+                const d = parseInt(isoParts[2], 10);
+                if (y > 1900 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                    return new Date(y, m - 1, d);
+                }
+            }
+            const fallback = new Date(str);
+            return isNaN(fallback) ? null : fallback;
+        }
+
+        function convertToHijri(dateInputVal) {
             try {
-                const date = new Date(dateStr);
+                const date = (dateInputVal instanceof Date) ? dateInputVal : parseMasehiDate(dateInputVal);
+                if (!date || isNaN(date)) return "";
                 const formatter = new Intl.DateTimeFormat('en-US-u-ca-islamic-umalqura', { day: '2-digit', month: '2-digit', year: 'numeric' });
                 const parts = formatter.formatToParts(date);
-                return `${parts.find(p => p.type === 'day').value}/${parts.find(p => p.type === 'month').value}/${parts.find(p => p.type === 'year').value.match(/\d+/)[0]}`;
+                const d = parts.find(p => p.type === 'day').value.padStart(2, '0');
+                const m = parts.find(p => p.type === 'month').value.padStart(2, '0');
+                const y = parts.find(p => p.type === 'year').value.match(/\d+/)[0];
+                return `${d}/${m}/${y}`;
             } catch (err) { return ""; }
+        }
+
+        function getHijriSortKey(hijriStr) {
+            const parts = String(hijriStr || '').trim().split('/');
+            if (parts.length !== 3) return -1;
+            const d = parseInt(parts[0], 10) || 0;
+            const m = parseInt(parts[1], 10) || 0;
+            const y = parseInt(parts[2], 10) || 0;
+            return (y * 10000) + (m * 100) + d;
         }
 
         // --- DATA BULAN & DROPDOWN DINAMIS ---
@@ -761,7 +799,6 @@
         };
 
         function adaptParadoxUI() {
-            // 1. Tampilan konversi Hijriyah di Tab Input
             if (document.getElementById('cat_in').value === 'KAS MOBIL') { 
                 document.getElementById('hijriInfo').style.display = 'none'; 
             } else { 
@@ -769,7 +806,6 @@
                 if (tanggalHijriyahFinal) document.getElementById('hijriInfo').textContent = `Hijriyah: ${tanggalHijriyahFinal}`; 
             }
 
-            // 2. Penyesuaian Dropdown Bulan di Tab Riwayat
             const catOut = document.getElementById('cat_out').value;
             const wrapperBulan = document.getElementById('wrapper_bulanSheet');
             const triggerBulan = document.getElementById('trigger_bulanSheet');
@@ -796,8 +832,8 @@
                 optionsData['bulanSheet'] = bulanHijriyahBulanan;
                 const valid = bulanHijriyahBulanan.some(o => o.val === inputBulan.value);
                 if (!valid) {
-                    inputBulan.value = '5/48';
-                    triggerBulan.textContent = 'Bulan 5 (J. Ula 1448)';
+                    inputBulan.value = '6/48';
+                    triggerBulan.textContent = 'Bulan 6 (J. Tsani 1448)';
                 }
             } else if (catOut === 'SEMUA KAS') {
                 wrapperBulan.style.display = 'none';
@@ -889,9 +925,9 @@
             const catOut = document.getElementById('cat_out').value;
             const filterVal = document.getElementById('bulanSheet').value;
             const isBendahara = (localStorage.getItem('iassRole') || '').toLowerCase() === 'bendahara';
-            let filteredData = [...rawHistoryData];
+            let filteredData = rawHistoryData.map(item => ({ ...item }));
             
-            // 1. Filter & Kalkulasi untuk KAS OPERASIONAL (1 Sheet Hijriyah)
+            // 1. KAS OPERASIONAL (1 Sheet Hijriyah)
             if (catOut === 'KAS OPERASIONAL') {
                 if (filterVal !== 'ALL') {
                     const [fMonth, fYear] = filterVal.split('/');
@@ -902,11 +938,7 @@
                     });
                 }
 
-                filteredData.sort((a, b) => {
-                    const dA = String(a.tanggal).split('/').reverse().join('');
-                    const dB = String(b.tanggal).split('/').reverse().join('');
-                    return dA.localeCompare(dB) || (a.row - b.row);
-                });
+                filteredData.sort((a, b) => (getHijriSortKey(a.tanggal) - getHijriSortKey(b.tanggal)) || (a.row - b.row));
 
                 let opIn = 0, opOut = 0, opSaldo = 0;
                 filteredData.forEach(item => { opIn += (Number(item.masuk) || 0); opOut += (Number(item.keluar) || 0); });
@@ -920,23 +952,29 @@
                 document.getElementById('sumKeluar').textContent = formatRp(opOut);
                 document.getElementById('sumSaldo').textContent = formatRp(opSaldo);
             }
-            // 2. Filter & Kalkulasi untuk KAS ARMADA (1 Sheet Masehi)
+            // 2. KAS ARMADA (1 Sheet Masehi)
             else if (catOut === 'KAS MOBIL') {
                 if (filterVal !== 'ALL') {
                     const [fMonth, fYear] = filterVal.split('/');
                     filteredData = filteredData.filter(item => {
-                        const d = new Date(item.tanggal);
-                        if (isNaN(d)) return false;
+                        const d = parseMasehiDate(item.tanggal);
+                        if (!d) return false;
                         return (d.getMonth() + 1) == parseInt(fMonth) && d.getFullYear() == parseInt(fYear);
                     });
                 } else {
-                    filteredData = filteredData.filter(item => !isNaN(new Date(item.tanggal)));
+                    filteredData = filteredData.filter(item => parseMasehiDate(item.tanggal) !== null);
                 }
 
-                filteredData.sort((a, b) => (new Date(a.tanggal) - new Date(b.tanggal)) || (a.row - b.row));
+                filteredData.sort((a, b) => (parseMasehiDate(a.tanggal) - parseMasehiDate(b.tanggal)) || (a.row - b.row));
 
                 let mIn = 0, mOut = 0, mSaldo = 0;
-                filteredData.forEach(item => { mIn += (Number(item.masuk) || 0); mOut += (Number(item.keluar) || 0); });
+                filteredData.forEach(item => {
+                    mIn += (Number(item.masuk) || 0);
+                    mOut += (Number(item.keluar) || 0);
+                    const hijriEq = convertToHijri(item.tanggal);
+                    item.displayDate = hijriEq ? `${item.tanggal} • ${hijriEq} H` : item.tanggal;
+                });
+
                 if (filterVal === 'ALL') {
                     mSaldo = backendSummary.saldo || (filteredData.length > 0 ? filteredData[filteredData.length - 1].saldo : 0);
                 } else {
@@ -949,17 +987,26 @@
             }
             // 3. KAS KEMASLAHATAN (Per Sheet Bulan Hijriyah)
             else if (catOut === 'KAS KEMASLAHATAN') {
-                filteredData.sort((a, b) => {
-                    const dA = String(a.tanggal).split('/').reverse().join('');
-                    const dB = String(b.tanggal).split('/').reverse().join('');
-                    return dA.localeCompare(dB) || (a.row - b.row);
-                });
+                filteredData.sort((a, b) => (getHijriSortKey(a.tanggal) - getHijriSortKey(b.tanggal)) || (a.row - b.row));
                 document.getElementById('sumMasuk').textContent = formatRp(backendSummary.pemasukan);
                 document.getElementById('sumKeluar').textContent = formatRp(backendSummary.pengeluaran);
                 document.getElementById('sumSaldo').textContent = formatRp(backendSummary.saldo);
             }
-            // 4. SEMUA KAS (GABUNGAN)
+            // 4. SEMUA KAS (GABUNGAN — Konversi Armada ke Hijriyah & Urutkan Semua Berdasarkan Tanggal Hijriyah)
             else {
+                filteredData.forEach(item => {
+                    if (item.kategori === 'KAS MOBIL') {
+                        const hijriConverted = convertToHijri(item.tanggal);
+                        item.sortHijri = hijriConverted;
+                        item.displayDate = hijriConverted ? `${hijriConverted} (Masehi: ${item.tanggal})` : item.tanggal;
+                    } else {
+                        item.sortHijri = item.tanggal;
+                        item.displayDate = item.tanggal;
+                    }
+                });
+
+                filteredData.sort((a, b) => (getHijriSortKey(a.sortHijri) - getHijriSortKey(b.sortHijri)) || (a.row - b.row));
+
                 document.getElementById('sumMasuk').textContent = formatRp(backendSummary.pemasukan);
                 document.getElementById('sumKeluar').textContent = formatRp(backendSummary.pengeluaran);
                 document.getElementById('sumSaldo').textContent = formatRp(backendSummary.saldo);
@@ -970,10 +1017,11 @@
                 return; 
             }
 
-            // Tampilkan terbaru di atas
+            // Tampilkan tanggal terbaru di bagian paling atas
             filteredData.reverse().forEach((item, idx) => {
                 const isMasuk = item.masuk > 0; 
                 const amt = formatRp(isMasuk ? item.masuk : item.keluar);
+                const shownDate = item.displayDate || item.tanggal;
                 
                 const editBtn = isBendahara ? `
                     <button type="button" class="history-edit-btn" data-idx="${idx}" title="Edit Transaksi">
@@ -986,7 +1034,7 @@
                 const rowEl = document.createElement('div');
                 rowEl.className = 'history-item';
                 rowEl.innerHTML = `
-                    <div class="history-info"><p>${toProperCase(item.uraian)}</p><small>${item.tanggal}</small></div>
+                    <div class="history-info"><p>${toProperCase(item.uraian)}</p><small>${shownDate}</small></div>
                     <div style="display:flex; align-items:center;">
                         <div class="history-amount ${isMasuk ? 'text-masuk' : 'text-keluar'}">${isMasuk ? '+' : '-'}${amt}</div>
                         ${editBtn}
@@ -1004,7 +1052,7 @@
             currentEditItem = item;
             editNewDateStr = "";
             editDatePicker.clear();
-            document.getElementById('editDateInfo').textContent = `Tanggal Saat Ini: ${item.tanggal}`;
+            document.getElementById('editDateInfo').textContent = `Tanggal Saat Ini: ${item.displayDate || item.tanggal}`;
             document.getElementById('editUraian').value = toProperCase(item.rawUraian || item.uraian);
             
             const isMasuk = item.masuk > 0;
@@ -1036,7 +1084,7 @@
             let finalTanggal = currentEditItem.tanggal;
             if (editNewDateStr) {
                 if (currentEditItem.kategori === 'KAS MOBIL') {
-                    const d = new Date(editNewDateStr);
+                    const d = parseMasehiDate(editNewDateStr);
                     finalTanggal = `${d.getMonth()+1}/${d.getDate()}/${d.getFullYear()}`;
                 } else {
                     finalTanggal = convertToHijri(editNewDateStr);
@@ -1079,7 +1127,7 @@
             const label = toProperCase(currentEditItem.rawUraian || currentEditItem.uraian);
             showConfirm(
                 "Hapus Transaksi?",
-                `Transaksi "${label}" pada tanggal ${currentEditItem.tanggal} akan dihapus permanen dari pembukuan.`,
+                `Transaksi "${label}" pada tanggal ${currentEditItem.displayDate || currentEditItem.tanggal} akan dihapus permanen dari pembukuan.`,
                 "Ya, Hapus",
                 () => {
                     document.getElementById('editModal').style.display = 'none';
@@ -1117,7 +1165,7 @@
             let finalTanggalInput = "";
             
             if (kategoriIn === 'KAS MOBIL') {
-                const dateObj = new Date(rawDateStr);
+                const dateObj = parseMasehiDate(rawDateStr);
                 finalTanggalInput = `${String(dateObj.getMonth()+1)}/${String(dateObj.getDate())}/${dateObj.getFullYear()}`;
             } else {
                 if (!tanggalHijriyahFinal) return showToast('Gagal memformat tanggal Hijriyah.', 'error');
