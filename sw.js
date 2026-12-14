@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kas-iass-v10';
+const CACHE_NAME = 'kas-iass-v11';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();
